@@ -1,71 +1,83 @@
 # vapt-web-api-scanner
 
-**Mini bug-hunting setup for beginners** - one target in, fast results out.
-Python 3 standard library only: nothing to install, no `pip` needed.
+**Advanced one-target recon scanner** for authorised web/API security testing.
+One target in -> full recon report out. Python 3 standard library only, nothing to install.
 
-Give it a single domain or URL and it will, in seconds (20 threads):
+## Modules
 
-1. **Discover endpoints** - links, forms and scripts from the homepage, `robots.txt`, `sitemap.xml`, plus common web + API paths (`/api`, `/api/v1`, `/graphql`, `/swagger`, `/openapi.json`, `/login`, `/admin`, ...)
-2. **Show ALL requests** - every request it made: method, status code, response time, size and URL
-3. **Web checks** - HTTPS, security headers (HSTS, CSP, X-Frame-Options, ...), cookie flags (`Secure`/`HttpOnly`/`SameSite`), info-leaking headers, exposed files (`.env`, `.git/HEAD`, `phpinfo.php`)
-4. **API checks** - API docs/OpenAPI/GraphQL exposure, CORS (wildcard + credentials), allowed methods via `OPTIONS` (flags `PUT`/`DELETE`/`TRACE`)
+| # | Module | What it does |
+|---|--------|--------------|
+| 1 | **Subdomain finder** | DNS wordlist (~150 common names) resolved concurrently; optional certificate-transparency lookup with `--crtsh` |
+| 2 | **httpx-style probing** | Probes every live host over HTTPS + HTTP: status, page title, server, size, response time, redirect, TLS version, certificate issuer and expiry |
+| 3 | **Endpoint discovery** | Homepage links/forms/scripts, `robots.txt`, `sitemap.xml`, common web + API paths (`/api/v1`, `/graphql`, `/swagger`, `/openapi.json`, `/admin`, ...) - and a table of **all requests** made |
+| 4 | **Tech/version fingerprint** | nginx, Apache, PHP, IIS, Tomcat, OpenSSL, WordPress, jQuery, Drupal, Joomla, Laravel, Django, React, Angular, Vue, ASP.NET, Express, Cloudflare, AWS + generator meta; versions below current baselines are flagged **OUTDATED** |
+| 5 | **Security headers** | 9 headers checked and graded **A-F (score /100)**: HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy, COOP, CORP, X-XSS-Protection |
+| 6 | **OWASP Top 10 checks** | Passive indicators mapped to A01-A10: broken access control, cryptographic failures, injection surface (parameters/forms), insecure design, misconfiguration (exposed `.env`/`.git`, CORS), outdated components, auth surface, integrity (scripts without SRI), logging/disclosure (`security.txt`), SSRF surface |
+| 7 | **Missing-implementation report** | Exact fix list: header lines to add, cookie flags, HTTPS/HSTS, `security.txt` |
 
-Safe `GET`/`OPTIONS` requests only. No exploitation, no brute force, no login attempts.
+Safe by design: `GET`/`OPTIONS`/DNS only. No exploitation, payloads, brute force or login attempts. Findings are indicators - verify manually before reporting.
 
 ## Kali Linux usage
 
 ```bash
-# 1. Clone
- git clone https://github.com/muhammedhaneefba-cmd/vapt-web-api-scanner.git
+git clone https://github.com/muhammedhaneefba-cmd/vapt-web-api-scanner.git
 cd vapt-web-api-scanner
 
-# 2. Run - one target is all you need (domain or full URL)
+# One target = full recon scan
 python3 vapt_scanner.py example.com
 
-# ...or just run it and type the target when asked
-python3 vapt_scanner.py
-```
+# Add certificate-transparency subdomains (crt.sh)
+python3 vapt_scanner.py example.com --crtsh
 
+# Save reports / tune speed
+python3 vapt_scanner.py example.com -o report.txt
+python3 vapt_scanner.py example.com --json -o report.json
+python3 vapt_scanner.py example.com --threads 50 --timeout 3
 
-Useful options:
-
-```bash
-python3 vapt_scanner.py example.com --json            # JSON report
-python3 vapt_scanner.py example.com -o report.txt     # save report to a file
-python3 vapt_scanner.py example.com --threads 30      # faster (more threads)
-python3 vapt_scanner.py example.com --timeout 3       # give up sooner per request
+# Skip subdomain enumeration
+python3 vapt_scanner.py example.com --no-subdomains
 python3 vapt_scanner.py --help
 ```
 
 ## Example output
 
 ```text
-Target: https://example.com   (2.41s, 48 requests)
+Target: example.com
 
-== ALL REQUESTS ==
-GET       200   182ms   1256B  https://example.com/
-GET       200    95ms    110B  https://example.com/robots.txt
-GET       404    88ms      0B  https://example.com/api
-OPTIONS   200    90ms      0B  https://example.com/
+== SUBDOMAINS (3) ==
+  example.com -> 93.184.215.14
+  www.example.com -> 93.184.215.14
+
+== LIVE HOSTS (httpx-style probe) ==
+  [200] https://example.com  Example Domain  server=-  1256B 182ms  tech: -
+        TLS TLSv1.3, issuer DigiCert Inc, expires in 210 days
+
+== ALL REQUESTS (42) ==
+GET       200   182ms    1256B  https://example.com/
 ...
 
-== ENDPOINTS FOUND (3) ==
-  https://example.com/
-  https://example.com/robots.txt
+== SECURITY HEADERS: grade F (0/100) ==
+  MISSING Strict-Transport-Security
+  MISSING Content-Security-Policy
 
-== FINDINGS (web + API) ==
-[MEDIUM] Content-Security-Policy: Missing - Mitigates XSS impact
-[MEDIUM] Strict-Transport-Security: Missing - Enforces HTTPS (HSTS)
-[INFO  ] Methods: /: GET, HEAD, OPTIONS
+== OWASP TOP 10 (passive indicators - verify manually) ==
+[MEDIUM] A05 Security Misconfiguration: Missing 9 security header(s), grade F
+[LOW   ] A09 Logging/Monitoring: No security.txt - add a vulnerability disclosure contact
+
+== MISSING IMPLEMENTATION REPORT (fix list) ==
+  - Strict-Transport-Security: max-age=31536000; includeSubDomains
+  - Content-Security-Policy: default-src 'self'
+  - Publish /.well-known/security.txt with a disclosure contact
 ```
 
-## Beginner workflow
+## Workflow
 
-1. Pick a target you own or a bug-bounty program that allows testing.
-2. Run the scanner and read **ENDPOINTS FOUND** - that is your attack surface.
-3. Work through **FINDINGS** from HIGH to LOW, then verify each one manually in the browser / Burp Suite before reporting.
-4. Save evidence with `-o report.txt` or `--json`.
+1. Confirm the target is yours or in scope (e.g. a bug-bounty program).
+2. Run one scan; start from **LIVE HOSTS** and **ENDPOINTS FOUND** (your attack surface).
+3. Triage **OWASP TOP 10** findings HIGH -> INFO and verify each manually (browser/Burp).
+4. Use the **missing-implementation report** as the remediation checklist.
+5. Keep evidence: `-o report.txt` or `--json`.
 
 ## Disclaimer
 
-For authorized security testing and education only. Only scan systems you own or have written permission to test (e.g. an in-scope bug-bounty target).
+For authorised security testing and education only. Only scan systems you own or have written permission to test.
